@@ -16,7 +16,26 @@ filesize() {
 before_size="$(filesize "$REPO_ROOT/tests/image.jpg")"
 
 docker build -t "$IMG" "$REPO_ROOT" --no-cache
-docker build -f "$REPO_ROOT/tests/Dockerfile" -t "$MULTISTAGE_IMG" --target output "$REPO_ROOT/tests"
+
+# Capture the build log so we can assert pillowcase warned about the
+# unsupported fixtures rather than aborting the build. --progress=plain
+# keeps RUN output in the log; --no-cache stops a cached layer from
+# hiding a regression.
+build_log="$WORK/build.log"
+docker build -f "$REPO_ROOT/tests/Dockerfile" -t "$MULTISTAGE_IMG" \
+  --target output --no-cache --progress=plain "$REPO_ROOT/tests" \
+  > "$build_log" 2>&1 || { cat "$build_log"; echo "FAIL: build failed"; exit 1; }
+
+grep -q 'skipping.*logo\.svg' "$build_log" \
+  || { cat "$build_log"; echo "FAIL: no warning for logo.svg"; exit 1; }
+grep -q 'skipping.*broken\.jpg' "$build_log" \
+  || { cat "$build_log"; echo "FAIL: no warning for broken.jpg"; exit 1; }
+grep -q 'unsupported=2' "$build_log" \
+  || { cat "$build_log"; echo "FAIL: expected unsupported=2"; exit 1; }
+grep -q 'failed=0' "$build_log" \
+  || { cat "$build_log"; echo "FAIL: expected failed=0"; exit 1; }
+
+echo "UNSUPPORTED-FILE HANDLING OK (svg + broken jpg warned, build survived)"
 
 docker run --rm "$MULTISTAGE_IMG"
 

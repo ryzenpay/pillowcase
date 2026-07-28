@@ -47,7 +47,43 @@ run `./tests/run.sh`
 | `PILLOWCASE_RESIZE`             | `true`                     | Enable resizing (per-profile `widths`). When `false`, output is original width only. |
 | `PILLOWCASE_CONVERT`            | `true`                     | Enable format conversion (per-profile `formats`). When `false`, output keeps the original format. |
 | `PILLOWCASE_CONTINUE_ON_ERROR`  | `false`                    | On a per-file processing failure, log and continue instead of stopping. |
+| `PILLOWCASE_JOBS` | CPU count | Worker processes used to encode images. |
+| `PILLOWCASE_MAX_PIXELS` | `89478485` | Reject images larger than this many pixels. |
 
+## Unsupported files
+
+Files are classified by extension against Pillow's own decoder registry:
+
+- **Decodable** — processed normally.
+- **Media Pillow can't decode** (`.svg`, `.mp3`, `.mp4`, camera RAW) — skipped
+  with a warning on stderr. These never fail the build.
+- **Anything else** (`.md`, `.txt`, `.DS_Store`) — skipped silently.
+
+A file with an image extension that turns out to be undecodable — a truncated
+or fake `.jpg` — is also skipped with a warning, regardless of
+`PILLOWCASE_CONTINUE_ON_ERROR`. Only failures that occur *after* a successful
+decode are governed by that setting.
+
+```
+WARNING: skipping img/logo.svg: image/svg+xml is not decodable by Pillow
+pillowcase: processed=4 written=8 skipped=2 unsupported=3 failed=0
+```
+
+## CLI
+
+Every setting is also a flag; precedence is flag > environment variable >
+default.
+
+```
+pillowcase --input ./raw --output ./dist --quality 90 --jobs 8 --verbose
+```
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | At least one image failed to process. |
+| `2` | Configuration error. |
+| `3` | Internal error. |
 
 ## Config file (`pillowcase.yml`)
 

@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pillowcase"
+version = "0.2.0"
+description = "Dockerized, pure-Pillow image processing for static asset pipelines"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+dependencies = [
+    "Pillow==12.3.0",
+    "pillow-avif-plugin==1.5.2",
+    "PyYAML==6.0.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==8.3.4"]
+
+[project.scripts]
+pillowcase = "pillowcase.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["pillowcase*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

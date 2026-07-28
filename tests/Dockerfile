@@ -9,6 +9,8 @@
 
 FROM pillowcase:smoke AS pillowcase
 COPY image.jpg /input/photo.jpg
+COPY logo.svg /input/logo.svg
+COPY broken.jpg /input/broken.jpg
 COPY pillowcase.yml /config/pillowcase.yml
 ENV PILLOWCASE_QUALITY=40
 RUN ["/entrypoint.sh"]

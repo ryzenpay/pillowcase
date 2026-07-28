@@ -1,5 +1,9 @@
 from dataclasses import dataclass, fields
 from fnmatch import fnmatch
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .config import Settings
 
 
 @dataclass
@@ -35,13 +39,13 @@ def match_profile(rel_path: str, profiles: list[Profile]) -> Profile | None:
     return None
 
 
-def _pick(profile, attr, default):
+def _pick(profile: "Profile | None", attr: str, default: Any) -> Any:
     if profile is not None and getattr(profile, attr) is not None:
         return getattr(profile, attr)
     return default
 
 
-def resolve(settings, profile: Profile | None) -> EffectiveProfile:
+def resolve(settings: "Settings", profile: Profile | None) -> EffectiveProfile:
     quality = _pick(profile, "quality", settings.quality)
     strip = _pick(profile, "strip_metadata", settings.strip_metadata)
     reencode = _pick(profile, "reencode", settings.reencode)
