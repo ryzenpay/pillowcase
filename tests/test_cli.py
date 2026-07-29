@@ -133,3 +133,32 @@ def test_summary_goes_to_stdout(tree, make_image, capsys):
     main(["--input", str(src), "--output", str(out)])
     captured = capsys.readouterr()
     assert "pillowcase: processed=1" in captured.out
+
+
+def test_group_lines_show_by_default(tree, make_image, capsys):
+    """The default level is INFO, so a plain run reports what it transformed
+    without needing --verbose."""
+    src, out = tree
+    make_image(src / "a.jpg")
+    main(["--input", str(src), "--output", str(out)])
+    captured = capsys.readouterr()
+    assert "INFO: jpg [default]: files=1 success=1 failed=0," in captured.err
+    assert "pillowcase: processed=1" in captured.out
+
+
+def test_quiet_suppresses_the_group_lines(tree, make_image, capsys):
+    src, out = tree
+    make_image(src / "a.jpg")
+    main(["--input", str(src), "--output", str(out), "--quiet"])
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert "pillowcase: processed=1" in captured.out
+
+
+def test_verbose_adds_the_per_file_lines(tree, make_image, capsys):
+    src, out = tree
+    make_image(src / "a.jpg")
+    main(["--input", str(src), "--output", str(out), "--verbose"])
+    captured = capsys.readouterr()
+    assert "INFO: jpg [default]: files=1 success=1 failed=0," in captured.err
+    assert "DEBUG: a.jpg -> a.jpg (" in captured.err

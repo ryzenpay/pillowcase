@@ -32,6 +32,8 @@ class Result:
     warnings: list[str] = field(default_factory=list)
     unsupported: str | None = None
     error: str | None = None
+    passthrough: bool = False
+    group: str = "default"
 
 
 def _save_kwargs(pil_format: str, quality: int) -> dict:
@@ -96,7 +98,7 @@ def _save(frame: Image.Image, output: Output, kwargs: dict) -> None:
 
 
 def _passthrough(item: WorkItem) -> Result:
-    result = Result(src=item.src)
+    result = Result(src=item.src, passthrough=True, group=item.group)
     for output in item.outputs:
         output.path.parent.mkdir(parents=True, exist_ok=True)
         if item.src.resolve() != output.path.resolve():
@@ -114,9 +116,10 @@ def execute(item: WorkItem) -> Result:
             # Prefixed with the source the same way _write_all does: on the
             # fatal path runner logs result.error alone, so an unprefixed
             # message would not say which file failed.
-            return Result(src=item.src, error=f"{item.src}: cannot copy ({e})")
+            return Result(src=item.src, group=item.group,
+                          error=f"{item.src}: cannot copy ({e})")
 
-    result = Result(src=item.src)
+    result = Result(src=item.src, group=item.group)
     previous_limit = Image.MAX_IMAGE_PIXELS
     Image.MAX_IMAGE_PIXELS = item.max_pixels
 

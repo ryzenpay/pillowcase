@@ -1,4 +1,5 @@
 import os
+import re
 import warnings
 
 import pytest
@@ -6,8 +7,9 @@ from PIL import Image
 
 from pillowcase.config import load_settings
 from pillowcase.errors import EXIT_FAILED, EXIT_OK
+from pillowcase.pipeline import Result
 from pillowcase.profiles import Profile
-from pillowcase.runner import run
+from pillowcase.runner import _describe, _human_bytes, run
 
 
 def go(src, out, profiles=(), **kw):
@@ -151,6 +153,159 @@ def test_warning_band_advisory_goes_through_the_logger(tree, bomb_png, capsys):
                 if issubclass(w.category, Image.DecompressionBombWarning)]
     assert "processed=1 written=1" in capsys.readouterr().out
     assert (out / "pano.png").exists()
+
+
+def _info(caplog):
+    return [r.message for r in caplog.records if r.levelname == "INFO"]
+
+
+def test_one_line_per_filetype_and_config(tree, make_image, caplog):
+    """The grouped report is the default-visibility record of what ran.
+
+    Regression: nothing below WARNING was ever logged, so a build stage that
+    processed 225 files printed one summary line and no evidence of the work.
+    """
+    src, out = tree
+    for i in range(3):
+        make_image(src / f"a{i}.jpg")
+    make_image(src / "b.png")
+    make_image(src / "sub" / "c.png")
+
+    with caplog.at_level("INFO", logger="pillowcase"):
+        assert go(src, out) == EXIT_OK
+
+    messages = _info(caplog)
+    assert len(messages) == 2
+    assert messages[0].startswith("jpg [default]: files=3 success=3 failed=0,")
+    assert messages[1].startswith("png [default]: files=2 success=2 failed=0,")
+
+
+def test_the_same_filetype_under_two_configs_is_two_lines(tree, make_image,
+                                                          caplog):
+    """The point of keying on config as well as extension: a blended row would
+    average two different qualities into a meaningless delta."""
+    src, out = tree
+    make_image(src / "hero.jpg")
+    make_image(src / "plain.jpg")
+    profiles = [Profile(match="hero.*", quality=30)]
+
+    with caplog.at_level("INFO", logger="pillowcase"):
+        assert go(src, out, profiles=profiles) == EXIT_OK
+
+    messages = _info(caplog)
+    assert len(messages) == 2
+    assert any(m.startswith("jpg [hero.*]: files=1 success=1 failed=0,")
+               for m in messages)
+    assert any(m.startswith("jpg [default]: files=1 success=1 failed=0,")
+               for m in messages)
+
+
+def test_group_line_reports_the_aggregate_size_delta(tree, make_image, caplog):
+    src, out = tree
+    make_image(src / "a.jpg", size=(1200, 900))
+    make_image(src / "b.jpg", size=(800, 600))
+
+    with caplog.at_level("INFO", logger="pillowcase"):
+        assert go(src, out, quality=20) == EXIT_OK
+
+    assert re.fullmatch(
+        r"jpg \[default\]: files=2 success=2 failed=0, "
+        r"[\d.]+ (B|KB|MB|GB) -> [\d.]+ (B|KB|MB|GB) \([-+]\d+%\)",
+        _info(caplog)[0],
+    )
+
+
+def test_passthrough_group_says_copied_and_has_no_delta(tree, make_image,
+                                                        caplog):
+    """A passthrough copy is byte-identical, so a delta would be a meaningless
+    `-0%` on the line."""
+    src, out = tree
+    make_image(src / "a.jpg")
+
+    with caplog.at_level("INFO", logger="pillowcase"):
+        assert go(src, out, reencode=False) == EXIT_OK
+
+    assert re.fullmatch(
+        r"jpg \[default\]: files=1 success=1 failed=0, copied [\d.]+ "
+        r"(B|KB|MB|GB)",
+        _info(caplog)[0],
+    )
+
+
+def test_unsupported_files_group_on_extension_alone(tree, make_image, caplog):
+    """They never reached a config, so labelling them with one would lie."""
+    src, out = tree
+    make_image(src / "a.jpg")
+    (src / "logo.svg").write_text("<svg/>")
+    (src / "one.mp3").write_bytes(b"ID3")
+    (src / "two.mp3").write_bytes(b"ID3")
+    (src / "readme.md").write_text("hi")
+
+    with caplog.at_level("INFO", logger="pillowcase"):
+        assert go(src, out) == EXIT_OK
+
+    messages = _info(caplog)
+    # Configured groups first, then unsupported ones, biggest first.
+    assert messages[0].startswith("jpg [default]: files=1 success=1 failed=0,")
+    assert messages[1] == "mp3: files=2 unsupported=2"
+    assert messages[2] == "svg: files=1 unsupported=1"
+    # Silently-ignored files stay silent.
+    assert not any("readme" in m or "md" in m.split(":")[0] for m in messages)
+
+
+def test_a_failed_file_is_counted_in_its_group(tree, make_image, caplog):
+    src, out = tree
+    make_image(src / "a.jpg")
+    make_image(src / "b.jpg")
+    (out / "b.jpg").mkdir(parents=True)  # a directory blocks the write
+
+    with caplog.at_level("INFO", logger="pillowcase"):
+        assert go(src, out, continue_on_error=True) == EXIT_FAILED
+
+    assert _info(caplog)[0].startswith("jpg [default]: files=2 success=1 failed=1,")
+
+
+def test_verbose_adds_a_line_per_file(tree, make_image, caplog):
+    """Regression: -v set the level to DEBUG but nothing in the package logged
+    below WARNING, so the flag was a no-op and its help text was false."""
+    src, out = tree
+    make_image(src / "hero.jpg")
+    profiles = [Profile(match="*", widths=[400, 800], formats=["webp"],
+                        filename="{stem}-{width}w.{ext}")]
+
+    with caplog.at_level("DEBUG", logger="pillowcase"):
+        assert go(src, out, profiles=profiles) == EXIT_OK
+
+    debug = [r.message for r in caplog.records if r.levelname == "DEBUG"]
+    assert len(debug) == 1
+    assert debug[0].startswith("hero.jpg -> hero-400w.webp, hero-800w.webp (")
+
+
+def test_unstattable_file_drops_the_size_clause(tree):
+    """A vanished file must degrade the line, not abort an otherwise good run.
+
+    Exercised at the formatter because the integration path cannot make stat()
+    fail on one file without breaking the directory walk that found it.
+    """
+    src, out = tree
+    settings = load_settings({}, overrides={"input": src, "output": out})
+    result = Result(src=src / "a.jpg", written=[out / "a.jpg"])
+
+    assert _describe(result, settings, None, None) == "a.jpg -> a.jpg"
+
+
+@pytest.mark.parametrize("size, expected", [
+    (0, "0 B"),
+    (1, "1 B"),
+    (1023, "1023 B"),
+    (1024, "1.0 KB"),
+    (4198, "4.1 KB"),
+    (348_160, "340 KB"),
+    (1_258_291, "1.2 MB"),
+    (2 ** 30, "1.0 GB"),
+])
+def test_human_bytes(size, expected):
+    assert _human_bytes(size) == expected
 
 
 def test_a_bomb_does_not_take_down_the_run(tree, make_image, bomb_png, capsys,

@@ -29,7 +29,6 @@ class Output:
     width: int
     height: int
 
-
 @dataclass(frozen=True)
 class WorkItem:
     src: Path
@@ -38,6 +37,7 @@ class WorkItem:
     strip_metadata: bool
     passthrough: bool
     max_pixels: int
+    group: str = "default"
 
 
 @dataclass
@@ -181,7 +181,8 @@ def _walk(settings: Settings, profiles: list[Profile]) -> Plan:
             continue
 
         rel = src.relative_to(input_root)
-        eff = resolve(settings, match_profile(rel.as_posix(), profiles))
+        profile = match_profile(rel.as_posix(), profiles)
+        eff = resolve(settings, profile)
         dest_dir = settings.output / rel.parent
         passthrough = _is_passthrough(eff)
 
@@ -204,6 +205,7 @@ def _walk(settings: Settings, profiles: list[Profile]) -> Plan:
             strip_metadata=eff.strip_metadata,
             passthrough=passthrough,
             max_pixels=settings.max_pixels,
+            group=profile.match if profile is not None else "default",
         ))
 
     if registry.conflicts:

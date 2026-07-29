@@ -43,14 +43,18 @@ def _build_parser() -> argparse.ArgumentParser:
 
     verbosity = p.add_mutually_exclusive_group()
     verbosity.add_argument("-v", "--verbose", action="store_true",
-                           help="Log every file processed")
+                           help="Log every file processed, not just a line "
+                                "per filetype and config")
     verbosity.add_argument("-q", "--quiet", action="store_true",
-                           help="Suppress warnings; summary still printed")
+                           help="Suppress group lines and warnings; summary "
+                                "still printed")
     return p
 
 
 def _setup_logging(verbose: bool, quiet: bool) -> None:
-    level = logging.DEBUG if verbose else logging.ERROR if quiet else logging.WARNING
+    # INFO by default: a build stage that reports only a summary line gives no
+    # evidence of what it actually transformed.
+    level = logging.DEBUG if verbose else logging.ERROR if quiet else logging.INFO
     log = logging.getLogger("pillowcase")
     log.setLevel(level)
     log.handlers.clear()
