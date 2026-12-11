@@ -2,5 +2,5 @@
 # This file exists so the Dockerfile can install dependencies in a layer that
 # source changes do not invalidate; pyproject remains the source of truth.
 Pillow==12.3.0
-pillow-avif-plugin==1.5.2
+pillow-avif-plugin==1.6.0
 PyYAML==6.0.2
