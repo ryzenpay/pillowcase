@@ -3,4 +3,4 @@
 # source changes do not invalidate; pyproject remains the source of truth.
 Pillow==12.3.0
 pillow-avif-plugin==1.5.2
-PyYAML==6.0.2
+PyYAML==6.0.4
