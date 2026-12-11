@@ -141,6 +141,8 @@ def _check_quality(where: str, value: Any) -> None:
 def _check_widths(where: str, value: Any) -> None:
     if not isinstance(value, list):
         raise ConfigError(f"{where}: 'widths' must be a list, got {value!r}")
+    if not value:
+        raise ConfigError(f"{where}: 'widths' must be a non-empty list")
     for entry in value:
         if entry == "original":
             continue
@@ -155,10 +157,12 @@ def _check_widths(where: str, value: Any) -> None:
 def _check_formats(where: str, value: Any) -> None:
     if not isinstance(value, list):
         raise ConfigError(f"{where}: 'formats' must be a list, got {value!r}")
+    if not value:
+        raise ConfigError(f"{where}: 'formats' must be a non-empty list")
     for entry in value:
-        if not isinstance(entry, str):
+        if not isinstance(entry, str) or not entry.strip():
             raise ConfigError(
-                f"{where}: 'formats' entries must be strings, got {entry!r}"
+                f"{where}: 'formats' entries must be non-empty strings, got {entry!r}"
             )
 
 
@@ -197,7 +201,14 @@ def load_profiles(path: Path) -> list[Profile]:
             "pillowcase.yml must be a mapping with a top-level 'profiles' key, "
             f"got {type(data).__name__}"
         )
+    unknown_top = set(data) - {"profiles"}
+    if unknown_top:
+        raise ConfigError(
+            f"pillowcase.yml has unknown top-level keys: {sorted(unknown_top)}"
+        )
     raw_profiles = data.get("profiles", [])
+    if raw_profiles is None:
+        raw_profiles = []
     if not isinstance(raw_profiles, list):
         raise ConfigError("'profiles' must be a list")
 
@@ -209,8 +220,12 @@ def load_profiles(path: Path) -> list[Profile]:
         unknown = set(entry) - PROFILE_KEYS
         if unknown:
             raise ConfigError(f"{where} has unknown keys: {sorted(unknown)}")
-        if "match" not in entry:
+        if "match" not in entry or entry["match"] is None:
             raise ConfigError(f"{where} is missing required 'match'")
+        if not isinstance(entry["match"], str) or not entry["match"]:
+            raise ConfigError(
+                f"{where}: 'match' must be a non-empty string, got {entry['match']!r}"
+            )
         for key, value in entry.items():
             if value is not None:
                 _VALIDATORS[key](where, value)

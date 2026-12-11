@@ -95,7 +95,10 @@ def _is_passthrough(eff: EffectiveProfile) -> bool:
 
 
 def _pil_format(ext: str) -> str | None:
-    return Image.registered_extensions().get(f".{ext}")
+    fmt = Image.registered_extensions().get(f".{ext}")
+    if fmt is None or fmt not in Image.SAVE:
+        return None
+    return fmt
 
 
 def _plan_outputs(src: Path, eff: EffectiveProfile, dest_dir: Path,
@@ -164,6 +167,10 @@ def build_plan(settings: Settings, profiles: list[Profile]) -> Plan:
 
 def _walk(settings: Settings, profiles: list[Profile]) -> Plan:
     input_root = settings.input
+    if not input_root.exists():
+        raise ConfigError(f"input directory does not exist: {input_root}")
+    if not input_root.is_dir():
+        raise ConfigError(f"input path is not a directory: {input_root}")
     output_root = settings.output.resolve()
     registry = CollisionRegistry()
     items: list[WorkItem] = []

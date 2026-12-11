@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 
+from . import __version__
 from .config import load_profiles, load_settings
 from .errors import (EXIT_CONFIG, EXIT_INTERNAL, ConfigError, PillowcaseError)
 from .runner import run
@@ -18,6 +19,8 @@ def _build_parser() -> argparse.ArgumentParser:
                     "Every flag falls back to its PILLOWCASE_* environment "
                     "variable, then to a default.",
     )
+    p.add_argument("-V", "--version", action="version",
+                   version=f"%(prog)s {__version__}")
     p.add_argument("--input", type=Path, help="Source directory [/input]")
     p.add_argument("--output", type=Path, help="Destination directory [/output]")
     p.add_argument("--config", type=Path, dest="config_path",

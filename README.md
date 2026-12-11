@@ -1,22 +1,36 @@
 # pillowcase
 
-## What it is
+**Zero-bloat, pure-Pillow image optimization for multi-stage Docker builds and static asset pipelines.**
 
-pillowcase is a dockerized, pure-[Pillow](https://pillow.readthedocs.io/) image
-processing tool for static asset pipelines. It runs as a builder stage in a
-multi-stage Dockerfile: point it at a directory of source images, optionally
-give it a `pillowcase.yml` config, and it compresses, resizes, converts, and/or
-strips metadata from every image, mirroring the input directory structure into
-an output directory. No native image libraries beyond Pillow (and the AVIF
-plugin) are required — just Python and Pillow doing the work.
+[![CI](https://github.com/ryzenpay/pillowcase/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/ryzenpay/pillowcase/actions/workflows/docker-publish.yml)
+[![Container](https://img.shields.io/badge/ghcr.io-ryzenpay%2Fpillowcase-blue?logo=docker&logoColor=white)](https://github.com/ryzenpay/pillowcase/pkgs/container/pillowcase)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+Drop `pillowcase` into a multi-stage `Dockerfile` (or run it locally as a CLI) to compress, resize, convert (WebP, AVIF, JPEG, PNG, and more), and strip metadata from an entire directory tree of images — mirroring the input structure into your output directory with zero native toolchain headaches.
+
+---
+
+## Why pillowcase?
+
+- **Built for multi-stage Docker builds** — Runs unprivileged in `python:3.12-slim` with no ImageMagick, libvips, or Node/Sharp build dependencies.
+- **Modern formats out of the box** — Supports every format Pillow encodes, including **WebP**, **AVIF**, **JPEG**, **PNG**, **GIF**, **TIFF**, and **ICO**.
+- **Rule-based profiles (`pillowcase.yml`)** — Match glob patterns to generate responsive widths, multiple formats, custom filenames, and per-directory quality settings.
+- **Smart image handling** — Auto-applies EXIF orientation before resizing, composites transparent PNGs onto white (not black) when converting to JPEG, uses libjpeg DCT `draft()` for faster downscales, and copies byte-for-byte when no transform is needed.
+- **Parallel & predictable** — Plans every output path upfront in a serial pass (catching filename collisions and bad configs before decoding a single pixel), then encodes in parallel across CPU cores.
+- **Safe by default** — Enforces decompression-bomb pixel limits, rejects path-traversal templates and symlinked output escapes, and never leaks raw tracebacks into build logs.
+- **Clear build telemetry** — Logs per-filetype/profile byte savings by default (`INFO`), per-file details with `--verbose`, and a machine-readable summary line on `stdout`.
+
+---
 
 ## Quick start
 
-The primary use case is a multi-stage Docker build, where `pillowcase`
-produces optimized assets that get copied into a final serving image:
+### 1. Multi-stage Docker build (recommended)
+
+Use `pillowcase` as a build stage and copy the optimized `/output` directly into your serving image:
 
 ```dockerfile
-FROM ghcr.io/ryzenpay/pillowcase AS pillowcase
+FROM ghcr.io/ryzenpay/pillowcase:latest AS pillowcase
 COPY ./raw-images /input
 COPY ./pillowcase.yml /config/pillowcase.yml
 ENV PILLOWCASE_QUALITY=80
@@ -26,136 +40,107 @@ FROM nginx:alpine
 COPY --from=pillowcase /output /usr/share/nginx/html/img
 ```
 
-The `RUN` line is required: `docker build` never invokes `ENTRYPOINT`/`CMD`, only
-`RUN` instructions execute during a build, so this is what actually makes
-pillowcase process the copied images as part of the `assets` stage.
+> [!NOTE]
+> The `RUN ["/entrypoint.sh"]` line is required: `docker build` never invokes `ENTRYPOINT`/`CMD`, so `RUN` is what actually processes the copied images during the `pillowcase` stage.
 
-## Test locally
+### 2. Standalone Docker run
 
-run `./tests/run.sh`
+Process a local directory without installing Python:
 
-## Environment variables
-
-| Variable                       | Default                    | Meaning                                                                 |
-|---------------------------------|-----------------------------|--------------------------------------------------------------------------|
-| `PILLOWCASE_INPUT`              | `/input`                   | Directory to read source images from.                                   |
-| `PILLOWCASE_OUTPUT`             | `/output`                  | Directory to write processed images to.                                 |
-| `PILLOWCASE_CONFIG`             | `/config/pillowcase.yml`   | Path to the YAML profile config file (optional; ignored if missing).    |
-| `PILLOWCASE_QUALITY`            | `82`                       | Default encode quality, integer `1`-`100`.                              |
-| `PILLOWCASE_STRIP_METADATA`     | `false`                    | Strip EXIF/ICC metadata from output images.                             |
-| `PILLOWCASE_REENCODE`           | `true`                     | Re-encode images even if no resize/convert/strip is needed.             |
-| `PILLOWCASE_RESIZE`             | `true`                     | Enable resizing (per-profile `widths`). When `false`, output is original width only. |
-| `PILLOWCASE_CONVERT`            | `true`                     | Enable format conversion (per-profile `formats`). When `false`, output keeps the original format. |
-| `PILLOWCASE_CONTINUE_ON_ERROR`  | `false`                    | On a per-file processing failure, log and continue instead of stopping. |
-| `PILLOWCASE_JOBS` | CPU count | Worker processes used to encode images. |
-| `PILLOWCASE_MAX_PIXELS` | `89478485` | Reject images larger than this many pixels. |
-
-## Unsupported files
-
-Files are classified by extension against Pillow's own decoder registry:
-
-- **Decodable** — processed normally.
-- **Media Pillow can't decode** (`.svg`, `.mp3`, `.mp4`, camera RAW) — skipped
-  with a warning on stderr. These never fail the build.
-- **Anything else** (`.md`, `.txt`, `.DS_Store`) — skipped silently.
-
-A file with an image extension that turns out to be undecodable — a truncated
-or fake `.jpg` — is also skipped with a warning, regardless of
-`PILLOWCASE_CONTINUE_ON_ERROR`. Only failures that occur *after* a successful
-decode are governed by that setting.
-
-```
-WARNING: skipping img/logo.svg: image/svg+xml is not decodable by Pillow
-pillowcase: processed=4 written=8 skipped=2 unsupported=3 failed=0
+```bash
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  -v "$PWD/raw-images:/input:ro" \
+  -v "$PWD/dist:/output" \
+  -v "$PWD/pillowcase.yml:/config/pillowcase.yml:ro" \
+  ghcr.io/ryzenpay/pillowcase:latest --quality 80
 ```
 
-## CLI
+> Passing `--user "$(id -u):$(id -g)"` ensures the unprivileged container user (`uid 10001`) can write to your bind-mounted `/output` directory with matching host ownership.
 
-Every setting is also a flag; precedence is flag > environment variable >
-default.
+### 3. Local CLI
 
+Requires Python 3.12+:
+
+```bash
+pip install git+https://github.com/ryzenpay/pillowcase.git
+pillowcase --input ./raw-images --output ./dist --config ./pillowcase.yml --quality 85 --verbose
 ```
-pillowcase --input ./raw --output ./dist --quality 90 --jobs 8 --verbose
+
+---
+
+## Example output
+
+By default, `pillowcase` logs grouped savings to `stderr` and prints a machine-readable summary to `stdout`:
+
+```text
+WARNING: skipping /input/logo.svg: image/svg+xml is not decodable by Pillow
+INFO: jpg [*.hero.*]: files=4 success=4 failed=0, 6.2 MB -> 1.4 MB (-77%)
+INFO: png [default]: files=12 success=12 failed=0, 3.8 MB -> 1.9 MB (-50%)
+INFO: svg: files=1 unsupported=1
+pillowcase: processed=16 written=24 skipped=2 unsupported=1 failed=0
 ```
 
-| Exit code | Meaning |
-|---|---|
-| `0` | Success. |
-| `1` | At least one image failed to process. |
-| `2` | Configuration error. |
-| `3` | Internal error. |
+Add `-v` / `--verbose` to also see every input → output mapping with per-file deltas:
 
-## Config file (`pillowcase.yml`)
-
-The config file has a top-level `profiles` list. Each profile is matched
-against each input file's path (relative to `PILLOWCASE_INPUT`) using shell
-glob syntax (`fnmatch`), and the **first matching profile wins** — later
-profiles are not consulted once a match is found. Files that match no profile
-use the settings' global defaults.
-
-| Key              | Type          | Default (when unset)                | Meaning                                              |
-|------------------|---------------|--------------------------------------|-------------------------------------------------------|
-| `match`          | string        | *(required)*                         | Glob pattern matched against the file's relative path. |
-| `quality`        | int           | `PILLOWCASE_QUALITY`                 | Encode quality for this profile, `1`-`100`.           |
-| `widths`         | list of int   | `["original"]`                       | Output widths to generate.                            |
-| `formats`        | list of string| `["original"]`                       | Output formats to generate (e.g. `webp`, `jpg`, `original`). |
-| `filename`       | string        | `"{stem}{width_suffix}.{ext}"`       | Filename template (see below).                        |
-| `strip_metadata` | bool          | `PILLOWCASE_STRIP_METADATA`          | Strip EXIF/ICC metadata for this profile.              |
-| `reencode`       | bool          | `PILLOWCASE_REENCODE`                | Force re-encode for this profile.                      |
-| `resize`         | bool          | `PILLOWCASE_RESIZE`                  | Gate: enable/disable resizing for this profile.        |
-| `convert`        | bool          | `PILLOWCASE_CONVERT`                 | Gate: enable/disable format conversion for this profile. |
-
-**Gate semantics:** `resize` and `convert` are gates, checked before `widths`/
-`formats` are applied. If `resize` resolves to `false`, `widths` collapses to
-`["original"]` regardless of what the profile specifies. If `convert` resolves
-to `false`, `formats` collapses to `["original"]` regardless of what the
-profile specifies.
-
-If none of `reencode`, `resize`/`widths`, `convert`/`formats`, or
-`strip_metadata` end up doing anything for a file (re-encode disabled, single
-original width, single original format, no metadata stripping), the file is
-copied through byte-for-byte instead of being re-encoded by Pillow.
-
-## Filename templates
-
-The `filename` template is expanded per output file using these tokens:
-
-| Token            | Meaning                                                             |
-|------------------|------------------------------------------------------------------------|
-| `{stem}`         | Source filename without extension.                                   |
-| `{ext}`          | Output extension (e.g. `webp`, `jpg`).                                |
-| `{width}`        | Output width in pixels.                                              |
-| `{height}`       | Output height in pixels (preserving the source aspect ratio).        |
-| `{width_suffix}` | `""` for the original width, `"-{height}x{width}"` for any other width. |
-
-A template that would produce colliding filenames is rejected as a config
-error: multiple `widths` require `{width}` or `{width_suffix}` in the
-template (`{height}` alone doesn't count — two different widths could round
-to the same height), and multiple `formats` require `{ext}`.
-
-Note: the literal string `"original"` is a special sentinel value that can be
-used as an entry inside `widths` (alongside explicit integer widths) to
-request an un-suffixed, native-size output. Width matching against `widths`
-entries is not based on the source image's actual pixel width — an integer
-entry like `800` is always treated as an explicit target width and always
-gets a `-{height}x{width}` suffix, even if the source image happens to be
-800px wide.
-
-Worked example — a 1200x900 `photo.jpg` with `widths: [400, "original"]`,
-`formats: [webp, jpg]`, default `filename: "{stem}{width_suffix}.{ext}"`:
-
+```text
+DEBUG: hero/banner.jpg -> hero/banner-800w.webp, hero/banner-1600w.webp (1.8 MB -> 312 KB, -83%)
 ```
+
+---
+
+## Configuration (`pillowcase.yml`)
+
+The config file defines a top-level `profiles` list. Each profile's `match` glob (`fnmatch`) is tested against each input file's POSIX path relative to `PILLOWCASE_INPUT`. **The first matching profile wins.** Files matching no profile use the global settings.
+
+See [pillowcase.example.yml](pillowcase.example.yml) for a ready-to-use starting point.
+
+| Key              | Type           | Default (when unset)           | Description                                                      |
+|------------------|----------------|--------------------------------|------------------------------------------------------------------|
+| `match`          | `string`       | *(required)*                   | Glob pattern matched against the file's relative path.           |
+| `quality`        | `int`          | `PILLOWCASE_QUALITY`           | Encode quality (`1`–`100`) for JPEG, WebP, and AVIF.             |
+| `widths`         | `list[int\|str]`| `["original"]`                | Target widths in pixels, and/or `"original"` for native size.    |
+| `formats`        | `list[string]` | `["original"]`                 | Output formats (e.g. `webp`, `avif`, `jpg`, `png`, `original`).  |
+| `filename`       | `string`       | `"{stem}{width_suffix}.{ext}"` | Output filename template (must resolve to a bare filename).      |
+| `strip_metadata` | `bool`         | `PILLOWCASE_STRIP_METADATA`    | Strip EXIF and ICC profile metadata.                             |
+| `reencode`       | `bool`         | `PILLOWCASE_REENCODE`          | Force re-encode even when no other transform applies.            |
+| `resize`         | `bool`         | `PILLOWCASE_RESIZE`            | Gate: enable/disable `widths` for this profile.                  |
+| `convert`        | `bool`         | `PILLOWCASE_CONVERT`           | Gate: enable/disable `formats` for this profile.                 |
+
+### Gate semantics & passthrough
+
+- `resize` and `convert` act as **gates**: when `resize` resolves to `false`, `widths` collapses to `["original"]`; when `convert` resolves to `false`, `formats` collapses to `["original"]`.
+- **Byte-for-byte passthrough**: if `reencode` is `false`, `widths` is `["original"]`, `formats` is `["original"]`, and `strip_metadata` is `false`, the file is copied directly without decoding or re-encoding.
+
+### Filename templates
+
+| Token            | Meaning                                                                  |
+|------------------|--------------------------------------------------------------------------|
+| `{stem}`         | Source filename without extension.                                       |
+| `{ext}`          | Output extension (e.g. `webp`, `jpg`). Preserves source case for `original`. |
+| `{width}`        | Output width in pixels.                                                  |
+| `{height}`       | Output height in pixels (aspect ratio preserved).                        |
+| `{width_suffix}` | `""` for `"original"`, or `"-{height}x{width}"` for explicit widths.     |
+
+Any template that produces duplicate output paths (collisions) or attempts path traversal (`/`, `\`, `:`, `..`) is rejected upfront as a config error (exit code `2`) before any file is written.
+
+**Worked example** — a `1200x900` `photo.jpg` with `widths: [400, "original"]`, `formats: [webp, jpg]`, and the default template `"{stem}{width_suffix}.{ext}"`:
+
+```text
 photo-300x400.webp
 photo-300x400.jpg
-photo.webp        # width_suffix is "" for the "original" entry
+photo.webp          # width_suffix is "" for the "original" sentinel
 photo.jpg
 ```
 
-## Examples
+*(Note: `"original"` is a sentinel entry; an explicit integer width like `1200` always receives a `-{height}x{width}` suffix even if it equals the source width.)*
 
-1. **WebP with original-format fallback** — convert everything to WebP but
-also keep the original format as a fallback for browsers without WebP
-support:
+---
+
+## Recipes
+
+<details>
+<summary><strong>WebP with original-format fallback</strong></summary>
 
 ```yaml
 profiles:
@@ -163,8 +148,10 @@ profiles:
     formats: [webp, original]
 ```
 
-2. **Responsive thumbnails** — generate multiple widths in WebP for a
-`thumbnails/` directory, with a filename template that avoids collisions:
+</details>
+
+<details>
+<summary><strong>Responsive thumbnails</strong></summary>
 
 ```yaml
 profiles:
@@ -174,6 +161,108 @@ profiles:
     formats: [webp]
     filename: "{stem}-{width}w.{ext}"
 ```
+
+</details>
+
+<details>
+<summary><strong>Next-gen hero images (AVIF + WebP + metadata stripped)</strong></summary>
+
+```yaml
+profiles:
+  - match: "*.hero.*"
+    quality: 80
+    widths: [800, 1600]
+    formats: [avif, webp, original]
+    filename: "{stem}-{width}w.{ext}"
+    strip_metadata: true
+```
+
+</details>
+
+<details>
+<summary><strong>Strip metadata only (keep original size & format)</strong></summary>
+
+```yaml
+profiles:
+  - match: "*"
+    strip_metadata: true
+    resize: false
+    convert: false
+```
+
+</details>
+
+---
+
+## CLI & Environment variables
+
+Every setting can be passed as a CLI flag or environment variable. Precedence is **CLI flag > environment variable > default**.
+
+| CLI flag | Environment variable | Default | Description |
+|---|---|---|---|
+| `--input PATH` | `PILLOWCASE_INPUT` | `/input` | Source directory of images. |
+| `--output PATH` | `PILLOWCASE_OUTPUT` | `/output` | Destination directory. |
+| `--config PATH` | `PILLOWCASE_CONFIG` | `/config/pillowcase.yml` | Path to `pillowcase.yml` (ignored if missing). |
+| `--quality N` | `PILLOWCASE_QUALITY` | `82` | Default encode quality (`1`–`100`). |
+| `--strip-metadata` / `--no-strip-metadata` | `PILLOWCASE_STRIP_METADATA` | `false` | Strip EXIF and ICC metadata. |
+| `--reencode` / `--no-reencode` | `PILLOWCASE_REENCODE` | `true` | Re-encode even if no other transform applies. |
+| `--resize` / `--no-resize` | `PILLOWCASE_RESIZE` | `true` | Enable per-profile `widths`. |
+| `--convert` / `--no-convert` | `PILLOWCASE_CONVERT` | `true` | Enable per-profile `formats`. |
+| `--continue-on-error` / `--no-continue-on-error` | `PILLOWCASE_CONTINUE_ON_ERROR` | `false` | Log and continue on per-file write failures. |
+| `--jobs N` | `PILLOWCASE_JOBS` | CPU count | Worker processes used for encoding (`1`–`1024`). |
+| `--max-pixels N` | `PILLOWCASE_MAX_PIXELS` | `89478485` | Decompression-bomb pixel limit. |
+| `-v`, `--verbose` | — | `false` | Log every processed file (`DEBUG`). |
+| `-q`, `--quiet` | — | `false` | Suppress group lines and warnings; still prints summary. |
+| `-V`, `--version` | — | — | Print version and exit. |
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | At least one image failed to process/write. |
+| `2` | Configuration or validation error (bad flag, YAML, template, collision, missing input). |
+| `3` | Unexpected internal error. |
+
+---
+
+## Unsupported & non-image files
+
+Files in `PILLOWCASE_INPUT` are classified by extension against Pillow's decoder registry:
+
+- **Decodable images** — Processed normally.
+- **Media Pillow cannot decode** (`.svg`, `.mp3`, `.mp4`, camera RAW `.cr2`/`.nef`/`.dng`/etc.) — Skipped with a `WARNING` on `stderr`. Never fails the build.
+- **Everything else** (`.md`, `.txt`, `.DS_Store`, `.woff2`) — Skipped silently (`skipped` count).
+
+A file with an image extension that cannot be decoded (e.g. a truncated or fake `.jpg`, or a decompression bomb above `2x` `max_pixels`) is also skipped with a warning regardless of `PILLOWCASE_CONTINUE_ON_ERROR`. Only failures *after* a successful decode (such as write errors) are governed by `continue_on_error`.
+
+---
+
+## How it works
+
+1. **Plan (`pillowcase/planner.py`)** — Walks the input tree serially, probes image headers (including EXIF orientation) without decoding pixels, expands filename templates, enforces output-root containment, and checks all output paths for collisions before any work begins.
+2. **Execute (`pillowcase/pipeline.py`)** — Dispatches self-contained `WorkItem`s across a `ProcessPoolExecutor` (or serially for 1 job / 1 file) to decode, transpose, resize, flatten alpha if needed, and encode.
+3. **Report (`pillowcase/runner.py`)** — Aggregates per-filetype/profile byte deltas, emits grouped `INFO` logs to `stderr`, and prints the final `pillowcase:` summary to `stdout`.
+
+---
+
+## Development & Testing
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+
+# Unit & integration test suite
+pytest
+
+# End-to-end multi-stage Docker smoke test (requires Docker)
+./tests/run.sh
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and [SECURITY.md](SECURITY.md) for security reporting.
+
+---
 
 ## License
 

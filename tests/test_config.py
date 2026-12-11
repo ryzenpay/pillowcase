@@ -139,3 +139,38 @@ def test_valid_profile_loads(tmp_path):
     got = load_profiles(p)
     assert len(got) == 1
     assert got[0].widths == [800, "original"]
+
+
+def test_unknown_top_level_key_rejected(tmp_path):
+    p = tmp_path / "c.yml"
+    p.write_text('profile:\n  - match: "*"\n')
+    with pytest.raises(ConfigError, match="unknown top-level keys"):
+        load_profiles(p)
+
+
+def test_empty_profiles_key_is_valid(tmp_path):
+    p = tmp_path / "c.yml"
+    p.write_text("profiles:\n")
+    assert load_profiles(p) == []
+
+
+@pytest.mark.parametrize("raw", ["match: null", 'match: ""'])
+def test_empty_or_null_match_rejected(tmp_path, raw):
+    p = tmp_path / "c.yml"
+    p.write_text(f"profiles:\n  - {raw}\n")
+    with pytest.raises(ConfigError, match="match"):
+        load_profiles(p)
+
+
+def test_empty_widths_rejected(tmp_path):
+    p = tmp_path / "c.yml"
+    p.write_text('profiles:\n  - match: "*"\n    widths: []\n')
+    with pytest.raises(ConfigError, match="'widths'.*non-empty list"):
+        load_profiles(p)
+
+
+def test_empty_formats_rejected(tmp_path):
+    p = tmp_path / "c.yml"
+    p.write_text('profiles:\n  - match: "*"\n    formats: []\n')
+    with pytest.raises(ConfigError, match="'formats'.*non-empty list"):
+        load_profiles(p)

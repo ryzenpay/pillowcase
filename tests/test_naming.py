@@ -32,6 +32,24 @@ def test_rejects_unknown_token():
         render("{nope}.{ext}", VALUES)
 
 
+@pytest.mark.parametrize("template", [
+    "{stem.__class__}.{ext}",
+    "{stem[0]}.{ext}",
+])
+def test_rejects_attribute_or_index_access_in_template(template):
+    with pytest.raises(ConfigError, match="unknown token"):
+        render(template, VALUES)
+
+
+@pytest.mark.parametrize("template", [
+    "{stem-{width}.{ext}",
+    "{width:invalid}.{ext}",
+])
+def test_rejects_malformed_template_as_config_error(template):
+    with pytest.raises(ConfigError, match="invalid filename template"):
+        render(template, VALUES)
+
+
 def test_rejects_empty_result():
     with pytest.raises(ConfigError, match="must be a plain filename"):
         render("", VALUES)

@@ -1,6 +1,7 @@
 """Render output filenames and guarantee they stay inside the output dir."""
 
 from pathlib import Path
+from string import Formatter
 
 from .errors import ConfigError
 
@@ -10,19 +11,31 @@ from .errors import ConfigError
 #: that carry no separator at all. Rejecting ':' also costs nothing real —
 #: it is already illegal in a filename on Windows and macOS.
 _FORBIDDEN = ("/", "\\", ":")
+_FORMATTER = Formatter()
 
 
 def render(template: str, values: dict) -> str:
     """Expand a filename template and validate it is a bare filename.
 
-    Raises ConfigError if a token is unknown, or if the result could escape
-    the destination directory (absolute path, separator, or ``..``).
+    Raises ConfigError if a token is unknown, malformed, uses attribute/index
+    access, or if the result could escape the destination directory (absolute
+    path, separator, or ``..``).
     """
     try:
+        for _, field_name, _, _ in _FORMATTER.parse(template):
+            if field_name is None:
+                continue
+            if field_name not in values:
+                raise ConfigError(
+                    f"unknown token in filename template {template!r}: "
+                    f"{field_name!r}"
+                )
         name = template.format(**values)
-    except (KeyError, IndexError) as e:
+    except ConfigError:
+        raise
+    except (KeyError, IndexError, ValueError, AttributeError) as e:
         raise ConfigError(
-            f"unknown token in filename template {template!r}: {e}"
+            f"invalid filename template {template!r}: {e}"
         ) from e
 
     if _escapes(name):

@@ -162,3 +162,18 @@ def test_verbose_adds_the_per_file_lines(tree, make_image, capsys):
     captured = capsys.readouterr()
     assert "INFO: jpg [default]: files=1 success=1 failed=0," in captured.err
     assert "DEBUG: a.jpg -> a.jpg (" in captured.err
+
+
+def test_version_flag_prints_version_and_exits_0(capsys):
+    from pillowcase import __version__
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert __version__ in capsys.readouterr().out
+
+
+def test_missing_input_directory_is_exit_2(tmp_path, capsys):
+    code = main(["--input", str(tmp_path / "does-not-exist"),
+                 "--output", str(tmp_path / "out")])
+    assert code == EXIT_CONFIG
+    assert "input directory does not exist" in capsys.readouterr().err

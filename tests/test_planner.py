@@ -121,6 +121,27 @@ def test_unsupported_format_is_a_config_error(tree, make_image):
         build_plan(settings_for(src, out), profiles)
 
 
+def test_read_only_format_is_a_config_error(tree, make_image):
+    """Formats Pillow can decode but not encode (like .cur) must fail at plan time."""
+    src, out = tree
+    make_image(src / "a.jpg")
+    profiles = [Profile(match="*", formats=["cur"])]
+    with pytest.raises(ConfigError, match="unsupported output format"):
+        build_plan(settings_for(src, out), profiles)
+
+
+def test_nonexistent_input_dir_is_a_config_error(tmp_path):
+    with pytest.raises(ConfigError, match="input directory does not exist"):
+        build_plan(settings_for(tmp_path / "missing", tmp_path / "out"), [])
+
+
+def test_file_as_input_dir_is_a_config_error(tmp_path):
+    f = tmp_path / "not-a-dir.jpg"
+    f.write_bytes(b"x")
+    with pytest.raises(ConfigError, match="input path is not a directory"):
+        build_plan(settings_for(f, tmp_path / "out"), [])
+
+
 @pytest.mark.parametrize("name", ["photo.JPG", "other.JPEG", "icon.PNG"])
 def test_original_format_preserves_extension_case(tree, make_image, name):
     """Regression: photo.JPG re-encoded to photo.jpg, breaking case-sensitive
