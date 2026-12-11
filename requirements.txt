@@ -1,6 +1,6 @@
 # Mirrors [project.dependencies] in pyproject.toml — keep the two in sync.
 # This file exists so the Dockerfile can install dependencies in a layer that
 # source changes do not invalidate; pyproject remains the source of truth.
-Pillow==12.3.0
+Pillow==13.0.0
 pillow-avif-plugin==1.5.2
 PyYAML==6.0.2

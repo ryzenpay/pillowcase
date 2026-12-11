@@ -33,7 +33,7 @@ classifiers = [
     "Topic :: Software Development :: Build Tools",
 ]
 dependencies = [
-    "Pillow==12.3.0",
+    "Pillow==13.0.0",
     "pillow-avif-plugin==1.5.2",
     "PyYAML==6.0.2",
 ]
