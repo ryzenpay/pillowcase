@@ -34,7 +34,7 @@ classifiers = [
 ]
 dependencies = [
     "Pillow==12.3.0",
-    "pillow-avif-plugin==1.5.2",
+    "pillow-avif-plugin==1.6.0",
     "PyYAML==6.0.2",
 ]
 
